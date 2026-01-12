@@ -1,0 +1,64 @@
+; Programa PIO para OneWire
+.program onewire
+.side_set 1 opt
+
+; Definições de delay para o timing do OneWire
+.define public OVERDRIVE 0
+
+public reset:
+    set pindirs, 0 side 0 [31] ; Garante linha em low por um tempo
+    set pindirs, 1 side 0 [31] ; Drive low (reset pulse)
+    set pindirs, 1 side 0 [31] 
+    set pindirs, 1 side 0 [31]
+    set pindirs, 1 side 0 [31]
+    set pindirs, 0 side 0 [31] ; Release line
+    wait 1 pin 0 [31]          ; Espera linha subir
+    in pins, 1 [31]            ; Amostra presença
+    push
+    wrap_target
+
+public bit:
+    pull ifempty      ; Pega dado do buffer TX
+    out x, 1          ; Desloca 1 bit para X
+    jmp !x, write_0   ; Se bit for 0, pula para write_0
+
+write_1:
+    set pindirs, 1 side 0 [1] ; Drive low por curto tempo (1us a 5us)
+    set pindirs, 0 side 0 [5] ; Solta (release)
+    in pins, 1 [5]            ; Lê o pino (para ver se é leitura)
+    jmp bit                   ; Volta para o próximo bit
+
+write_0:
+    set pindirs, 1 side 0 [5] ; Drive low por longo tempo
+    set pindirs, 0 side 0 [1] ; Solta
+    in pins, 1 [5]            ; Lê (será 0)
+    jmp bit                   ; Volta
+
+% c-sdk {
+#include "hardware/clocks.h"
+
+static inline void onewire_program_init(PIO pio, uint sm, uint offset, uint pin) {
+    pio_sm_config c = onewire_program_get_default_config(offset);
+    
+    // Configura o pino para ser controlado pelo PIO
+    pio_gpio_init(pio, pin);
+    
+    // Configura direção e pinos (Side-set, Set, In, Jmp pin)
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_out_pins(&c, pin, 1);
+    sm_config_set_set_pins(&c, pin, 1);
+    sm_config_set_sideset_pins(&c, pin);
+    
+    // Configura Clock Divider para 1us por ciclo (aprox)
+    // OneWire requer precisão de ~1us
+    float div = clock_get_hz(clk_sys) / 1000000.0f;
+    sm_config_set_clkdiv(&c, div);
+    
+    // Deslocamento de bits (LSB first)
+    sm_config_set_in_shift(&c, true, true, 8);
+    sm_config_set_out_shift(&c, true, true, 8);
+    
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}
